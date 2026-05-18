@@ -2,13 +2,10 @@ const axios = require('axios');
 
 const BASE = 'https://graph.threads.net/v1.0';
 
-async function post({ text, mediaUrls = [], videoUrl }) {
-  const userId = process.env.THREADS_USER_ID;
-  const token = process.env.THREADS_ACCESS_TOKEN;
+async function post({ text, mediaUrls = [], videoUrl }, credentials) {
+  const { userId, accessToken: token } = credentials;
 
-  if (!userId || !token) {
-    throw new Error('Threads credentials not configured');
-  }
+  if (!userId || !token) throw new Error('Threads credentials not configured');
 
   let containerId;
 
@@ -33,13 +30,13 @@ async function post({ text, mediaUrls = [], videoUrl }) {
         return res.data.id;
       })
     );
-    const carouselRes = await axios.post(`${BASE}/${userId}/threads`, {
+    const res = await axios.post(`${BASE}/${userId}/threads`, {
       media_type: 'CAROUSEL',
       children: childIds.join(','),
       text,
       access_token: token,
     });
-    containerId = carouselRes.data.id;
+    containerId = res.data.id;
   } else if (mediaUrls.length === 1) {
     const res = await axios.post(`${BASE}/${userId}/threads`, {
       media_type: 'IMAGE',
@@ -63,7 +60,6 @@ async function post({ text, mediaUrls = [], videoUrl }) {
   });
 
   return {
-    platform: 'threads',
     id: publishRes.data.id,
     url: `https://www.threads.net/t/${publishRes.data.id}`,
   };

@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const allAccounts = require('../config/accounts');
 
 const platforms = {
   twitter: require('../platforms/twitter'),
@@ -13,58 +14,64 @@ const platforms = {
   linkedin: require('../platforms/linkedin'),
 };
 
-const SUPPORTED = Object.keys(platforms);
+function buildPayload(body) {
+  const { text, mediaUrls, videoUrl, link, title, tags, privacyStatus, privacyLevel } = body;
+  return { text, mediaUrls, videoUrl, link, title, tags, privacyStatus, privacyLevel };
+}
+
+function missingContent(body) {
+  return !body.text && !body.videoUrl && (!body.mediaUrls || body.mediaUrls.length === 0);
+}
 
 /**
  * POST /api/social/post
- * Post to one or more platforms at once.
+ * Post to one or more named accounts (or all accounts if omitted).
  *
  * Body:
- *   platforms  string[]  – list of platforms to post to (omit = all)
- *   text       string    – post caption / text body
+ *   accounts   string[]  – account IDs to target (omit = all configured accounts)
+ *   text       string    – post caption / body
  *   mediaUrls  string[]  – public image URLs
  *   videoUrl   string    – public video URL
- *   link       string    – article/link URL (Facebook, LinkedIn, Pinterest)
+ *   link       string    – article/link URL
  *   title      string    – title (YouTube, LinkedIn, Pinterest)
  *   tags       string[]  – YouTube tags
- *   privacyStatus string – YouTube: 'public' | 'unlisted' | 'private'
- *   privacyLevel  string – TikTok: 'PUBLIC_TO_EVERYONE' | 'SELF_ONLY' | ...
+ *   privacyStatus string – YouTube privacy
+ *   privacyLevel  string – TikTok privacy
  */
 router.post('/post', async (req, res) => {
-  const {
-    platforms: requested,
-    text,
-    mediaUrls,
-    videoUrl,
-    link,
-    title,
-    tags,
-    privacyStatus,
-    privacyLevel,
-  } = req.body;
-
-  if (!text && !videoUrl && (!mediaUrls || mediaUrls.length === 0)) {
+  if (missingContent(req.body)) {
     return res.status(400).json({ error: 'Provide at least text, videoUrl, or mediaUrls' });
   }
 
-  const targets = Array.isArray(requested) ? requested : SUPPORTED;
-  const unknown = targets.filter((p) => !SUPPORTED.includes(p));
-  if (unknown.length > 0) {
-    return res.status(400).json({ error: `Unknown platforms: ${unknown.join(', ')}` });
+  const { accounts: requested } = req.body;
+  let targets = allAccounts;
+
+  if (Array.isArray(requested) && requested.length > 0) {
+    const knownIds = new Set(allAccounts.map((a) => a.id));
+    const unknown = requested.filter((id) => !knownIds.has(id));
+    if (unknown.length > 0) {
+      return res.status(400).json({ error: `Unknown account IDs: ${unknown.join(', ')}` });
+    }
+    targets = allAccounts.filter((a) => requested.includes(a.id));
   }
 
-  const payload = { text, mediaUrls, videoUrl, link, title, tags, privacyStatus, privacyLevel };
+  const payload = buildPayload(req.body);
 
   const results = await Promise.allSettled(
-    targets.map((name) => platforms[name].post(payload).then((r) => ({ ...r, platform: name })))
+    targets.map(({ id, platform, label, credentials }) =>
+      platforms[platform].post(payload, credentials).then((r) => ({ ...r, account: id, label, platform }))
+    )
   );
 
   const response = results.map((r, i) => {
+    const { id, platform, label } = targets[i];
     if (r.status === 'fulfilled') {
-      return { platform: targets[i], success: true, ...r.value };
+      return { account: id, label, platform, success: true, ...r.value };
     }
     return {
-      platform: targets[i],
+      account: id,
+      label,
+      platform,
       success: false,
       error: r.reason?.response?.data || r.reason?.message || 'Unknown error',
     };
@@ -75,49 +82,46 @@ router.post('/post', async (req, res) => {
 });
 
 /**
- * POST /api/social/post/:platform
- * Post to a single platform.
+ * POST /api/social/post/:accountId
+ * Post to a single named account.
  */
-router.post('/post/:platform', async (req, res) => {
-  const { platform } = req.params;
+router.post('/post/:accountId', async (req, res) => {
+  const account = allAccounts.find((a) => a.id === req.params.accountId);
 
-  if (!SUPPORTED.includes(platform)) {
-    return res.status(404).json({ error: `Platform '${platform}' not supported` });
+  if (!account) {
+    const ids = allAccounts.map((a) => a.id);
+    return res.status(404).json({
+      error: `Account '${req.params.accountId}' not found`,
+      available: ids,
+    });
   }
 
-  const { text, mediaUrls, videoUrl, link, title, tags, privacyStatus, privacyLevel } = req.body;
-
-  if (!text && !videoUrl && (!mediaUrls || mediaUrls.length === 0)) {
+  if (missingContent(req.body)) {
     return res.status(400).json({ error: 'Provide at least text, videoUrl, or mediaUrls' });
   }
 
   try {
-    const result = await platforms[platform].post({
-      text,
-      mediaUrls,
-      videoUrl,
-      link,
-      title,
-      tags,
-      privacyStatus,
-      privacyLevel,
-    });
-    res.json({ success: true, ...result });
+    const result = await platforms[account.platform].post(buildPayload(req.body), account.credentials);
+    res.json({ success: true, account: account.id, label: account.label, platform: account.platform, ...result });
   } catch (err) {
     res.status(500).json({
       success: false,
-      platform,
+      account: account.id,
+      label: account.label,
+      platform: account.platform,
       error: err.response?.data || err.message,
     });
   }
 });
 
 /**
- * GET /api/social/platforms
- * List all supported platforms.
+ * GET /api/social/accounts
+ * List all configured accounts.
  */
-router.get('/platforms', (req, res) => {
-  res.json({ platforms: SUPPORTED });
+router.get('/accounts', (req, res) => {
+  res.json({
+    accounts: allAccounts.map(({ id, platform, label }) => ({ id, platform, label })),
+  });
 });
 
 module.exports = router;

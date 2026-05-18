@@ -1,17 +1,13 @@
 const { TwitterApi } = require('twitter-api-v2');
 
-function getClient() {
+async function post({ text, mediaUrls = [] }, credentials) {
   const client = new TwitterApi({
-    appKey: process.env.TWITTER_API_KEY,
-    appSecret: process.env.TWITTER_API_SECRET,
-    accessToken: process.env.TWITTER_ACCESS_TOKEN,
-    accessSecret: process.env.TWITTER_ACCESS_SECRET,
-  });
-  return client.readWrite;
-}
+    appKey: credentials.apiKey,
+    appSecret: credentials.apiSecret,
+    accessToken: credentials.accessToken,
+    accessSecret: credentials.accessSecret,
+  }).readWrite;
 
-async function post({ text, mediaUrls = [] }) {
-  const client = getClient();
   const payload = { text };
 
   if (mediaUrls.length > 0) {
@@ -23,7 +19,6 @@ async function post({ text, mediaUrls = [] }) {
 
   const result = await client.v2.tweet(payload);
   return {
-    platform: 'twitter',
     id: result.data.id,
     url: `https://twitter.com/i/web/status/${result.data.id}`,
   };

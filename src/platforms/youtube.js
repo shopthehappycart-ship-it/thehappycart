@@ -1,24 +1,19 @@
 const { google } = require('googleapis');
 const axios = require('axios');
 
-function getClient() {
-  const oauth2Client = new google.auth.OAuth2(
-    process.env.YOUTUBE_CLIENT_ID,
-    process.env.YOUTUBE_CLIENT_SECRET
-  );
-  oauth2Client.setCredentials({ refresh_token: process.env.YOUTUBE_REFRESH_TOKEN });
-  return oauth2Client;
-}
+async function post({ text, videoUrl, title, tags = [], privacyStatus = 'public' }, credentials) {
+  if (!videoUrl) throw new Error('YouTube requires a videoUrl');
 
-async function post({ text, videoUrl, title, tags = [], privacyStatus = 'public' }) {
-  if (!videoUrl) {
-    throw new Error('YouTube requires a videoUrl');
+  const { clientId, clientSecret, refreshToken } = credentials;
+
+  if (!clientId || !clientSecret || !refreshToken) {
+    throw new Error('YouTube credentials not configured');
   }
 
-  const auth = getClient();
-  const youtube = google.youtube({ version: 'v3', auth });
+  const oauth2Client = new google.auth.OAuth2(clientId, clientSecret);
+  oauth2Client.setCredentials({ refresh_token: refreshToken });
 
-  // Download the video to a buffer for streaming upload
+  const youtube = google.youtube({ version: 'v3', auth: oauth2Client });
   const videoRes = await axios.get(videoUrl, { responseType: 'stream' });
 
   const res = await youtube.videos.insert({
@@ -28,20 +23,15 @@ async function post({ text, videoUrl, title, tags = [], privacyStatus = 'public'
         title: title || text.slice(0, 100),
         description: text,
         tags,
-        categoryId: '22', // People & Blogs
+        categoryId: '22',
       },
-      status: {
-        privacyStatus,
-      },
+      status: { privacyStatus },
     },
-    media: {
-      body: videoRes.data,
-    },
+    media: { body: videoRes.data },
   });
 
   const videoId = res.data.id;
   return {
-    platform: 'youtube',
     id: videoId,
     url: `https://www.youtube.com/watch?v=${videoId}`,
   };

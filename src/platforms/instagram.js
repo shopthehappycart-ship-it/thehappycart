@@ -2,28 +2,23 @@ const axios = require('axios');
 
 const BASE = 'https://graph.facebook.com/v19.0';
 
-async function post({ text, mediaUrls = [], videoUrl }) {
-  const accountId = process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID;
-  const token = process.env.INSTAGRAM_ACCESS_TOKEN;
+async function post({ text, mediaUrls = [], videoUrl }, credentials) {
+  const { businessAccountId: accountId, accessToken: token } = credentials;
 
-  if (!accountId || !token) {
-    throw new Error('Instagram credentials not configured');
-  }
+  if (!accountId || !token) throw new Error('Instagram credentials not configured');
 
   let containerId;
 
   if (videoUrl) {
-    // Reel / video post
-    const containerRes = await axios.post(`${BASE}/${accountId}/media`, {
+    const res = await axios.post(`${BASE}/${accountId}/media`, {
       media_type: 'REELS',
       video_url: videoUrl,
       caption: text,
       access_token: token,
     });
-    containerId = containerRes.data.id;
-    await waitForContainer(accountId, containerId, token);
+    containerId = res.data.id;
+    await waitForContainer(containerId, token);
   } else if (mediaUrls.length > 1) {
-    // Carousel post
     const childIds = await Promise.all(
       mediaUrls.map(async (url) => {
         const res = await axios.post(`${BASE}/${accountId}/media`, {
@@ -34,39 +29,36 @@ async function post({ text, mediaUrls = [], videoUrl }) {
         return res.data.id;
       })
     );
-    const carouselRes = await axios.post(`${BASE}/${accountId}/media`, {
+    const res = await axios.post(`${BASE}/${accountId}/media`, {
       media_type: 'CAROUSEL',
       children: childIds.join(','),
       caption: text,
       access_token: token,
     });
-    containerId = carouselRes.data.id;
+    containerId = res.data.id;
   } else if (mediaUrls.length === 1) {
-    // Single image
-    const containerRes = await axios.post(`${BASE}/${accountId}/media`, {
+    const res = await axios.post(`${BASE}/${accountId}/media`, {
       image_url: mediaUrls[0],
       caption: text,
       access_token: token,
     });
-    containerId = containerRes.data.id;
+    containerId = res.data.id;
   } else {
     throw new Error('Instagram requires at least one image or video URL');
   }
 
-  // Publish the container
   const publishRes = await axios.post(`${BASE}/${accountId}/media_publish`, {
     creation_id: containerId,
     access_token: token,
   });
 
   return {
-    platform: 'instagram',
     id: publishRes.data.id,
     url: `https://www.instagram.com/p/${publishRes.data.id}/`,
   };
 }
 
-async function waitForContainer(accountId, containerId, token, retries = 10, delay = 5000) {
+async function waitForContainer(containerId, token, retries = 10, delay = 5000) {
   for (let i = 0; i < retries; i++) {
     const res = await axios.get(`${BASE}/${containerId}`, {
       params: { fields: 'status_code', access_token: token },

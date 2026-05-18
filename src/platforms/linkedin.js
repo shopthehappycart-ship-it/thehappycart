@@ -2,55 +2,37 @@ const axios = require('axios');
 
 const BASE = 'https://api.linkedin.com/v2';
 
-function getHeaders() {
-  return {
-    Authorization: `Bearer ${process.env.LINKEDIN_ACCESS_TOKEN}`,
+async function post({ text, mediaUrls = [], link, title }, credentials) {
+  const { accessToken, personUrn } = credentials;
+
+  if (!accessToken || !personUrn) throw new Error('LinkedIn credentials not configured');
+
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
     'X-Restli-Protocol-Version': '2.0.0',
   };
-}
 
-async function post({ text, mediaUrls = [], link, title }) {
-  const personUrn = process.env.LINKEDIN_PERSON_URN;
-
-  if (!personUrn) {
-    throw new Error('LinkedIn credentials not configured');
-  }
-
-  let content = {};
+  let media = [];
 
   if (mediaUrls.length > 0) {
-    // Register and upload each image
     const assets = await Promise.all(
-      mediaUrls.map((url) => registerAndUploadImage(personUrn, url))
+      mediaUrls.map((url) => registerAndUploadImage(personUrn, url, headers))
     );
-
-    if (assets.length === 1) {
-      content = {
-        media: {
-          status: 'READY',
-          media: assets[0],
-          title: { text: title || '' },
-        },
-      };
-    } else {
-      content = {
-        multiImage: {
-          images: assets.map((asset) => ({
-            status: 'READY',
-            media: asset,
-          })),
-        },
-      };
-    }
+    media = assets.map((asset) => ({
+      status: 'READY',
+      media: asset,
+      title: { text: title || '' },
+    }));
   } else if (link) {
-    content = {
-      article: {
-        source: link,
+    media = [
+      {
+        status: 'READY',
+        originalUrl: link,
         title: { text: title || '' },
         description: { text: text },
       },
-    };
+    ];
   }
 
   const shareBody = {
@@ -60,7 +42,7 @@ async function post({ text, mediaUrls = [], link, title }) {
       'com.linkedin.ugc.ShareContent': {
         shareCommentary: { text },
         shareMediaCategory: mediaUrls.length > 0 ? 'IMAGE' : link ? 'ARTICLE' : 'NONE',
-        ...(Object.keys(content).length > 0 ? { media: [content] } : {}),
+        ...(media.length > 0 ? { media } : {}),
       },
     },
     visibility: {
@@ -68,20 +50,16 @@ async function post({ text, mediaUrls = [], link, title }) {
     },
   };
 
-  const res = await axios.post(`${BASE}/ugcPosts`, shareBody, { headers: getHeaders() });
-
+  const res = await axios.post(`${BASE}/ugcPosts`, shareBody, { headers });
   const postId = res.data.id;
+
   return {
-    platform: 'linkedin',
     id: postId,
     url: `https://www.linkedin.com/feed/update/${postId}/`,
   };
 }
 
-async function registerAndUploadImage(personUrn, imageUrl) {
-  const headers = getHeaders();
-
-  // Step 1: Register upload
+async function registerAndUploadImage(personUrn, imageUrl, headers) {
   const registerRes = await axios.post(
     `${BASE}/assets?action=registerUpload`,
     {
@@ -102,11 +80,8 @@ async function registerAndUploadImage(personUrn, imageUrl) {
     ].uploadUrl;
   const asset = registerRes.data.value.asset;
 
-  // Step 2: Upload the image bytes
   const imageRes = await axios.get(imageUrl, { responseType: 'arraybuffer' });
-  await axios.put(uploadUrl, imageRes.data, {
-    headers: { 'Content-Type': 'image/jpeg' },
-  });
+  await axios.put(uploadUrl, imageRes.data, { headers: { 'Content-Type': 'image/jpeg' } });
 
   return asset;
 }
